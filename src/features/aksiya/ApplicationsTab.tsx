@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { CheckCircle2, Clock, Hash, Wallet, Video, Paperclip, X, type LucideIcon } from 'lucide-react'
+import { Archive, CheckCircle2, Clock, Hash, Wallet, Video, Paperclip, X, type LucideIcon } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import api from '@shared/api/axios'
 import { normalizePaginated, type BackendPaginated } from '@shared/api/backend'
@@ -10,6 +10,7 @@ import {
   STATUS_BADGE,
   STATUS_LABELS,
   aksiyaKeys,
+  buildArchiveUrl,
   consumerTypeLabel,
   formatSom,
   formatTashkent,
@@ -83,7 +84,6 @@ export function ApplicationsTab() {
   const [status, setStatus] = useState<StatusFilter>('')
   const [consumerType, setConsumerType] = useState<ConsumerFilter>('')
   const [region, setRegion] = useState('')
-  const [storeId, setStoreId] = useState('')
   const [search, setSearch] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -100,31 +100,18 @@ export function ApplicationsTab() {
     ],
     [meta]
   )
-  const storeOptions = useMemo(
-    () => [
-      { value: '', label: "Barcha do'konlar" },
-      { value: 'none', label: "Boshqa do'kon (qo'lda yozilgan)" },
-      ...(meta?.stores ?? []).map((item) => ({
-        value: item.id,
-        label: item.district ? `${item.name} (${item.district})` : item.name,
-      })),
-    ],
-    [meta]
-  )
-
   const params = useMemo(
     () => ({
       status: status || undefined,
       consumer_type: consumerType || undefined,
       region: region || undefined,
-      store_id: storeId || undefined,
       search: search.trim() || undefined,
       date_from: dateFrom || undefined,
       date_to: dateTo || undefined,
       page,
       size,
     }),
-    [consumerType, dateFrom, dateTo, page, region, search, size, status, storeId]
+    [consumerType, dateFrom, dateTo, page, region, search, size, status]
   )
 
   const { data, isLoading, isError } = useQuery({
@@ -145,7 +132,7 @@ export function ApplicationsTab() {
     { value: 'rejected', label: STATUS_LABELS.rejected, count: stats?.rejected },
   ]
 
-  const hasFilters = Boolean(status || consumerType || region || storeId || search || dateFrom || dateTo)
+  const hasFilters = Boolean(status || consumerType || region || search || dateFrom || dateTo)
 
   function resetPage<T>(setter: (value: T) => void) {
     return (value: T) => {
@@ -158,7 +145,6 @@ export function ApplicationsTab() {
     setStatus('')
     setConsumerType('')
     setRegion('')
-    setStoreId('')
     setSearch('')
     setDateFrom('')
     setDateTo('')
@@ -253,6 +239,15 @@ export function ApplicationsTab() {
             variant={STATUS_BADGE[row.status]}
             label={row.annulled_at ? 'Bekor qilingan' : STATUS_LABELS[row.status]}
           />
+          {row.info_state === 'requested' ? (
+            <span className="kas-badge whitespace-nowrap bg-warning/15 text-warning" title="Qatnashchidan qo'shimcha isbot so'ralgan, javob kutilmoqda">
+              📩 Isbot so&apos;raldi
+            </span>
+          ) : row.info_state === 'received' ? (
+            <span className="kas-badge whitespace-nowrap bg-success/15 font-semibold text-success" title="Qatnashchi qo'shimcha isbot yubordi">
+              📎 Javob keldi
+            </span>
+          ) : null}
           {row.has_duplicates ? (
             <span
               className="kas-badge whitespace-nowrap bg-danger/15 font-semibold text-danger"
@@ -301,7 +296,7 @@ export function ApplicationsTab() {
         <SearchInput
           value={search}
           onChange={resetPage(setSearch)}
-          placeholder="Ism, telefon, do'kon yoki raqam (0005)..."
+          placeholder="Ism, telefon, do'kon/bozor yoki raqam (0005)..."
           className="w-full sm:w-80"
         />
         <Select<ConsumerFilter>
@@ -317,14 +312,6 @@ export function ApplicationsTab() {
           options={regionOptions}
           className="w-full sm:w-52"
           aria-label="Viloyat"
-        />
-        <Select
-          value={storeId}
-          onChange={resetPage(setStoreId)}
-          options={storeOptions}
-          searchable
-          className="w-full sm:w-60"
-          aria-label="Do'kon"
         />
         <div className="flex w-full items-center gap-2 sm:w-auto">
           <input
@@ -350,6 +337,13 @@ export function ApplicationsTab() {
             <X size={14} /> Filtrlarni tozalash
           </button>
         ) : null}
+        <a
+          className="kas-btn-secondary text-xs sm:ml-auto"
+          href={buildArchiveUrl({ status: status || 'all', date_from: dateFrom || undefined, date_to: dateTo || undefined })}
+          title="Har bir ariza alohida papkada: «0001-0002 Familiya Ism» — cheklar, isbot va ariza.txt"
+        >
+          <Archive size={14} /> Arxiv (ZIP){status ? ` — ${STATUS_LABELS[status]}` : ''}
+        </a>
       </div>
 
       <div className="kas-card">

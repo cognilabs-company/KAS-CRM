@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
+  Archive,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +13,8 @@ import {
   ImageOff,
   Info,
   Ban,
+  MailQuestion,
+  MessageSquare,
   Send,
   X,
   XCircle,
@@ -24,6 +27,7 @@ import {
   STATUS_BADGE,
   STATUS_LABELS,
   aksiyaKeys,
+  buildArchiveUrl,
   buildPrivateFileUrl,
   consumerTypeLabel,
   formatBytes,
@@ -36,7 +40,9 @@ import {
   type AksiyaAnnulResponse,
   type AksiyaApplicationDetail,
   type AksiyaDuplicateRef,
+  type AksiyaExtraFile,
   type AksiyaFile,
+  type AksiyaInfoRequestResponse,
   type AksiyaParticipantSummary,
   type AksiyaReconcileResponse,
   type AksiyaReviewResponse,
@@ -171,6 +177,16 @@ function ApplicationDetailBody({ application }: { application: AksiyaApplication
         {application.numbers.length > 0 ? (
           <span className="text-xs text-text-muted">{application.numbers.length} ta raqam</span>
         ) : null}
+        <div className="ml-auto flex flex-wrap gap-2">
+          {application.chat_id ? (
+            <a className="kas-btn-ghost text-xs" href={`/chats?chatId=${application.chat_id}`} target="_blank" rel="noreferrer">
+              <MessageSquare size={14} /> Chatda yozish
+            </a>
+          ) : null}
+          <a className="kas-btn-ghost text-xs" href={buildArchiveUrl({ application_id: application.id })}>
+            <Archive size={14} /> ZIP yuklab olish
+          </a>
+        </div>
       </div>
 
       {copyCount > 0 ? (
@@ -255,18 +271,16 @@ function ApplicationDetailBody({ application }: { application: AksiyaApplication
         <InfoRow label="Viloyat / tuman">
           {application.location || application.region_name || '—'}
         </InfoRow>
-        <InfoRow label="Do'kon">
-          {application.store_name || '—'}
-          {application.store_name && !application.store_id ? (
-            <span className="block text-xs text-text-muted">Ro&apos;yxatda yo&apos;q, qo&apos;lda yozilgan</span>
-          ) : null}
-        </InfoRow>
-        <InfoRow label="Ko'rsatilgan summa">
-          {application.claimed_amount != null ? formatSom(application.claimed_amount) : '—'}
-          {application.amount_text && application.amount_text !== String(application.claimed_amount) ? (
-            <span className="block text-xs text-text-muted">Yozilgan: &laquo;{application.amount_text}&raquo;</span>
-          ) : null}
-        </InfoRow>
+        <InfoRow label="Do'kon / bozor">{application.store_name || '—'}</InfoRow>
+        {application.claimed_amount != null || application.amount_text ? (
+          // Only older applications have it: the bot no longer asks for the amount.
+          <InfoRow label="Ko'rsatilgan summa">
+            {application.claimed_amount != null ? formatSom(application.claimed_amount) : '—'}
+            {application.amount_text && application.amount_text !== String(application.claimed_amount) ? (
+              <span className="block text-xs text-text-muted">Yozilgan: &laquo;{application.amount_text}&raquo;</span>
+            ) : null}
+          </InfoRow>
+        ) : null}
         <InfoRow label="Tasdiqlangan summa">
           {application.confirmed_amount != null ? (
             <span className="font-medium text-success">{formatSom(application.confirmed_amount)}</span>
@@ -373,6 +387,11 @@ function ApplicationDetailBody({ application }: { application: AksiyaApplication
         )}
       </Section>
 
+      <InfoRequestSection application={application} onUpdated={(detail) => {
+        applyDetail(detail)
+        invalidateAfterReview(queryClient)
+      }} />
+
       <Section title="Ichki izoh">
         <p className="mb-2 text-xs text-text-muted">Faqat operatorlar uchun, qatnashchiga ko&apos;rsatilmaydi.</p>
         <textarea
@@ -415,6 +434,160 @@ function ApplicationDetailBody({ application }: { application: AksiyaApplication
 }
 
 const ANNUL_DUPLICATE_REASON = 'Chek takroriy yuborilgan (7.6-band)'
+
+const INFO_TEMPLATES = [
+  "Nakladnoydagi mahsulot (masalan, kollektor) isbot rasm/videosida ko'rinmayapti. Iltimos, o'rnatilgan joyini rasm yoki videoga olib yuboring.",
+  "Isbot videosi aniq emas. Iltimos, o'rnatilgan KAS mahsulotlarini yaqinroqdan, yorug' joyda qayta suratga oling.",
+  "Nakladnoy / chek rasmi o'qib bo'lmaydi. Iltimos, aniqroq rasmini yuboring.",
+]
+
+function InfoRequestSection({
+  application,
+  onUpdated,
+}: {
+  application: AksiyaApplicationDetail
+  onUpdated: (detail: AksiyaApplicationDetail) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [message, setMessage] = useState('')
+  const pending = application.status === 'pending'
+  const requested = Boolean(application.info_requested_at)
+  const canSubmit = message.trim().length >= 3
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      api
+        .post<AksiyaInfoRequestResponse>(`${AKSIYA_BASE}/applications/${application.id}/request-info`, {
+          message: message.trim(),
+        })
+        .then((response) => response.data),
+    onSuccess: (result) => {
+      if (result.notified) toast.success("So'rov qatnashchiga Telegramda yuborildi")
+      else toast.error("So'rov saqlandi, lekin Telegram xabari yetib bormadi (bot bloklangan bo'lishi mumkin)")
+      setOpen(false)
+      setMessage('')
+      onUpdated(result.application)
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error, "So'rovni yuborib bo'lmadi")),
+  })
+
+  if (!requested && !pending) return null
+
+  return (
+    <Section title="Qo'shimcha isbot">
+      <div className="space-y-3">
+        {requested ? (
+          <div className="space-y-2 rounded-xl border border-border bg-surface-2/60 p-4 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-text-muted">So&apos;ralgan: {formatTashkent(application.info_requested_at)}</span>
+              {application.info_received_at ? (
+                <span className="kas-badge bg-success/15 font-semibold text-success">
+                  📎 Javob keldi · {formatTashkent(application.info_received_at)}
+                </span>
+              ) : (
+                <span className="kas-badge bg-warning/15 text-warning">📩 Javob kutilmoqda</span>
+              )}
+            </div>
+            <p className="whitespace-pre-wrap text-text-primary">{application.info_request}</p>
+          </div>
+        ) : null}
+
+        {application.extra_files.length > 0 ? <ExtraFiles files={application.extra_files} /> : null}
+
+        {pending && !open ? (
+          <div className="flex flex-col gap-2 rounded-xl border border-dashed border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-text-muted">
+              Nakladnoydagi mahsulot isbotda ko&apos;rinmasa — qatnashchidan bot orqali qo&apos;shimcha rasm/video so&apos;rang.
+              Javob shu arizaga biriktiriladi.
+            </p>
+            <button type="button" className="kas-btn-secondary shrink-0" onClick={() => setOpen(true)}>
+              <MailQuestion size={15} /> {requested ? "Yana so'rash" : "Qo'shimcha isbot so'rash"}
+            </button>
+          </div>
+        ) : null}
+
+        {pending && open ? (
+          <form
+            className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (canSubmit && !mutation.isPending) mutation.mutate()
+            }}
+          >
+            <p className="text-xs text-text-secondary">
+              Xabar qatnashchiga botda «📎 Isbot yuborish» tugmasi bilan boradi. U rasm/video yuborgach, ular shu yerda chiqadi.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {INFO_TEMPLATES.map((template) => (
+                <button key={template} type="button" className="kas-badge cursor-pointer bg-surface-2 text-left text-text-secondary hover:text-text-primary" onClick={() => setMessage(template)}>
+                  {template.slice(0, 48)}…
+                </button>
+              ))}
+            </div>
+            <textarea
+              className="kas-input min-h-24 resize-y"
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
+              maxLength={1000}
+              placeholder="Masalan: Nakladnoyda kollektor bor, lekin videoda ko'rinmayapti. Kollektor o'rnatilgan joyni suratga olib yuboring."
+              autoFocus
+            />
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-text-muted">{message.length}/1000</span>
+              <div className="flex gap-2">
+                <button type="button" className="kas-btn-secondary" onClick={() => setOpen(false)} disabled={mutation.isPending}>
+                  Ortga
+                </button>
+                <button type="submit" className="kas-btn-primary" disabled={!canSubmit || mutation.isPending}>
+                  <Send size={15} /> {mutation.isPending ? 'Yuborilmoqda...' : 'Qatnashchiga yuborish'}
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : null}
+      </div>
+    </Section>
+  )
+}
+
+function ExtraFiles({ files }: { files: AksiyaExtraFile[] }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium text-text-secondary">Qatnashchi yuborgan ({files.length}):</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {files.map((file) => {
+          const isImage = file.kind === 'photo' || Boolean(file.mime_type?.startsWith('image/'))
+          const isVideo = file.kind === 'video' || Boolean(file.mime_type?.startsWith('video/'))
+          if (file.kind === 'text') {
+            return (
+              <blockquote key={file.index} className="rounded-xl border border-border bg-surface-2 p-3 text-sm text-text-primary sm:col-span-2">
+                💬 {file.text}
+                <span className="mt-1 block text-[11px] text-text-muted">{formatTashkent(file.at)}</span>
+              </blockquote>
+            )
+          }
+          if (!file.available || !file.url) {
+            return <Unavailable key={file.index} text={`${file.file_name || `Fayl ${file.index + 1}`}: faylni yuklab bo'lmadi`} />
+          }
+          return (
+            <div key={file.index} className="space-y-1">
+              {isImage ? (
+                <a href={buildPrivateFileUrl(file.url)} target="_blank" rel="noreferrer">
+                  <img alt="Qo'shimcha isbot" className="max-h-64 w-full rounded-xl border border-border bg-black object-contain" src={buildPrivateFileUrl(file.url)} />
+                </a>
+              ) : isVideo ? (
+                <video controls preload="metadata" className="max-h-64 w-full rounded-xl border border-border bg-black" src={buildPrivateFileUrl(file.url)} />
+              ) : null}
+              <a className="kas-btn-ghost w-fit text-xs" href={buildPrivateFileUrl(file.url, true)}>
+                <Download size={13} /> {file.file_name || (isVideo ? 'Video' : isImage ? 'Rasm' : 'Fayl')} {formatBytes(file.size)}
+              </a>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 function AnnulSection({
   application,

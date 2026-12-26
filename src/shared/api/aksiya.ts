@@ -67,6 +67,8 @@ export interface AksiyaApplicationListItem {
   has_video: boolean
   has_duplicates: boolean
   annulled_at: string | null
+  /** Extra proof: requested = waiting for the participant, received = they answered in the bot. */
+  info_state: 'requested' | 'received' | null
   created_at: string
   reviewed_at: string | null
 }
@@ -108,6 +110,37 @@ export interface AksiyaApplicationDetail extends AksiyaApplicationListItem {
   participant: AksiyaParticipantSummary
   notified_at: string | null
   username: string | null
+  chat_id: string | null
+  info_request: string | null
+  info_requested_at: string | null
+  info_received_at: string | null
+  extra_files: AksiyaExtraFile[]
+}
+
+export interface AksiyaExtraFile {
+  index: number
+  kind: 'photo' | 'video' | 'document' | 'text'
+  file_name: string | null
+  mime_type: string | null
+  size: number | null
+  text: string | null
+  at: string | null
+  available: boolean
+  url: string | null
+}
+
+export interface AksiyaInfoRequestResponse {
+  application: AksiyaApplicationDetail
+  notified: boolean
+}
+
+/** ZIP archive: a folder per application named «0001-0002 Familiya Ism». */
+export function buildArchiveUrl(params: Record<string, string | undefined>) {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value) query.set(key, value)
+  })
+  return buildPrivateFileUrl(`/api/v1${AKSIYA_BASE}/archive?${query.toString()}`)
 }
 
 export interface AksiyaReviewResponse {
